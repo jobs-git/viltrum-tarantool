@@ -4,53 +4,63 @@ import viltrum
 import tarantool
 import tarantool.msgpack
 
-struct State {
-mut:
-    stored map[u64][][]msgpack.Value
-}
-
 fn main() {
-    mut db := tarantool.new(tarantool.Opts{
-        host: '127.0.0.1'
-        port: 3301
-        user: 'vuser'
-        password: 'vpass'
-    })
-    mut app := viltrum.new()
-    app.attach(db)
+	mut app := viltrum.new()
+	tnt_id := app.driver(tarantool.make(tarantool.Opts{
+		host: '127.0.0.1'
+		port: 3301
+		user: 'vuser'
+		password: 'vpass'
+		// batching:        true
+		// batch_window_ns: 50_000
+	}))
 
-    mut state := &State{
-        stored: map[u64][][]msgpack.Value{}
-    }
-    mut next_token := u64(1)
+	app.get('/', fn [tnt_id] (mut c viltrum.Ctx) {
+		cb := fn [tnt_id] (mut c2 viltrum.Ctx, arg u64) {
+			_ = arg
+			r := c2.resumed()
+			if r.err != .none {
+				c2.text(504, 'db timeout\n')
+				return
+			}
+			mut tnt := tarantool.driver_from(c2.driver(tnt_id))
+			res := tnt.take_result(r.val)
+			if res.err.len > 0 {
+				c2.text(500, 'db err: ${res.err}\n')
+				return
+			}
+			calc := i64(res.rows.len) + 10 + 20
+			c2.text(200, 'calc: ${calc} rows: ${res.rows.len}\n')
+		}
+		ticket := c.park(5000, cb, 0)
+		mut tnt := tarantool.driver_from(c.driver(tnt_id))
+		tnt.select(512, 0, tarantool.iter_all, [], 100, 0, ticket)
+	})
 
-    app.get('/', fn [mut db, mut app, mut state, mut next_token] (mut c viltrum.Ctx) {
-        token := next_token
-        next_token++
-        db.select(512, 0, tarantool.iter_all, [], 100, 0, fn [mut app, mut state, token] (res tarantool.Result) {
-            println('select cb err=${res.err} rows=${res.rows.len}')
-            state.stored[token] = res.rows
-            app.wake(token)
-        })
-        c.suspend(token, 5000, fn [state] (mut c viltrum.Ctx, arg u64) {
-            res := state.stored[arg]
-            calc := i64(res.len) + 10 + 20
-            c.text(200, 'calc: ${calc} rows: ${res.len}\n')
-        }, token)
-    })
+	app.get('/seed', fn [tnt_id] (mut c viltrum.Ctx) {
+		cb := fn [tnt_id] (mut c2 viltrum.Ctx, arg u64) {
+			_ = arg
+			r := c2.resumed()
+			if r.err != .none {
+				c2.text(504, 'db timeout\n')
+				return
+			}
+			mut tnt := tarantool.driver_from(c2.driver(tnt_id))
+			res := tnt.take_result(r.val)
+			if res.err.len > 0 {
+				c2.text(500, 'seed err: ${res.err}\n')
+				return
+			}
+			c2.text(200, 'seeded\n')
+		}
+		ticket := c.park(5000, cb, 0)
+		mut tnt := tarantool.driver_from(c.driver(tnt_id))
+		tnt.insert(512, [msgpack.Value(msgpack.Nil{}), msgpack.Value('hello')], ticket)
+	})
 
-    app.get('/seed', fn [mut db, mut app, mut state, mut next_token] (mut c viltrum.Ctx) {
-        token := next_token
-        next_token++
-        db.insert(512, [msgpack.Value(msgpack.Nil{}), msgpack.Value('hello')], fn [mut app, mut state, token] (res tarantool.Result) {
-            println('seed err: ${res.err}')
-            state.stored[token] = res.rows
-            app.wake(token)
-        })
-        c.suspend(token, 5000, fn (mut c viltrum.Ctx, arg u64) {
-            c.text(200, 'seeded\n')
-        }, token)
-    })
+	app.get('/ping', fn (mut c viltrum.Ctx) {
+		c.text(200, 'pong\n')
+	})
 
-    app.listen('127.0.0.1:8080') or { panic(err) }
+	app.listen('0.0.0.0:8080') or { panic(err) }
 }

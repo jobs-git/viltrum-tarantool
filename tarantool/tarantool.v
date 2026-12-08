@@ -1,6 +1,7 @@
 module tarantool
 
 import tarantool.msgpack
+import viltrum.driver
 
 pub const iter_eq = u64(0)
 pub const iter_req = u64(1)
@@ -17,20 +18,18 @@ pub const iter_bitsallset = u64(11)
 pub const iter_bitsanyset = u64(12)
 pub const iter_bitsallnotset = u64(13)
 
-pub type Cb = fn (Result)
-
 pub struct Opts {
 pub mut:
-	host            string = '127.0.0.1'
-	port            int    = 3301
-	user            string = 'vuser'
-	password        string = 'vpass'
-	pool_size       int    = 1
-	batching        bool
-	batch_window_ns i64    = 5_000_000 // 5ms
-	max_reconnect_attempts int = 3
-	reconnect_backoff_ns i64 = 100_000_000 // 100ms base
-	ext_hook        msgpack.ExtHook = unsafe { nil }
+	host                   string = '127.0.0.1'
+	port                   int    = 3301
+	user                   string = 'vuser'
+	password               string = 'vpass'
+	pool_size              int    = 1
+	batching               bool
+	batch_window_ns        i64    = 50_000 // 5us
+	max_reconnect_attempts int    = 3
+	reconnect_backoff_ns   i64    = 100_000_000 // 100ms base
+	ext_hook               msgpack.ExtHook = unsafe { nil }
 }
 
 pub struct Result {
@@ -43,118 +42,152 @@ pub fn op(kind string, field int, value msgpack.Value) msgpack.Value {
 	return msgpack.Value([msgpack.Value(kind), msgpack.Value(i64(field)), value])
 }
 
-pub fn (mut s Source) select(space u64, index u64, iterator u64, key []msgpack.Value, limit u64, offset u64, cb Cb) {
-	mut p := s.pool_for_query()
-	p.queued << Queued{
-		kind: 'select'
-		space: space
-		index: index
+pub fn (mut d Driver) select(space u64, index u64, iterator u64, key []msgpack.Value, limit u64, offset u64, ticket driver.Ticket) {
+	d.pool.queued << Queued{
+		kind:     'select'
+		space:    space
+		index:    index
 		iterator: iterator
-		limit: limit
-		offset: offset
-		key: key
-		cb: cb
+		limit:    limit
+		offset:   offset
+		key:      key
+		ticket:   ticket
 	}
-	s.flush_now(mut p)
+	if !d.opts.batching {
+		mut io := d.io
+		mut p := d.pool
+		d.flush_now(mut io, mut p)
+	}
 }
 
-pub fn (mut s Source) insert(space u64, tuple []msgpack.Value, cb Cb) {
-	mut p := s.pool_for_query()
-	p.queued << Queued{
-		kind: 'insert'
-		space: space
-		tuple: tuple
-		cb: cb
+pub fn (mut d Driver) insert(space u64, tuple []msgpack.Value, ticket driver.Ticket) {
+	d.pool.queued << Queued{
+		kind:   'insert'
+		space:  space
+		tuple:  tuple
+		ticket: ticket
 	}
-	s.flush_now(mut p)
+	if !d.opts.batching {
+		mut io := d.io
+		mut p := d.pool
+		d.flush_now(mut io, mut p)
+	}
 }
 
-pub fn (mut s Source) replace(space u64, tuple []msgpack.Value, cb Cb) {
-	mut p := s.pool_for_query()
-	p.queued << Queued{
-		kind: 'replace'
-		space: space
-		tuple: tuple
-		cb: cb
+pub fn (mut d Driver) replace(space u64, tuple []msgpack.Value, ticket driver.Ticket) {
+	d.pool.queued << Queued{
+		kind:   'replace'
+		space:  space
+		tuple:  tuple
+		ticket: ticket
 	}
-	s.flush_now(mut p)
+	if !d.opts.batching {
+		mut io := d.io
+		mut p := d.pool
+		d.flush_now(mut io, mut p)
+	}
 }
 
-pub fn (mut s Source) update(space u64, index u64, key []msgpack.Value, ops []msgpack.Value, cb Cb) {
-	mut p := s.pool_for_query()
-	p.queued << Queued{
-		kind: 'update'
-		space: space
-		index: index
-		key: key
-		ops: ops
-		cb: cb
+pub fn (mut d Driver) update(space u64, index u64, key []msgpack.Value, ops []msgpack.Value, ticket driver.Ticket) {
+	d.pool.queued << Queued{
+		kind:   'update'
+		space:  space
+		index:  index
+		key:    key
+		ops:    ops
+		ticket: ticket
 	}
-	s.flush_now(mut p)
+	if !d.opts.batching {
+		mut io := d.io
+		mut p := d.pool
+		d.flush_now(mut io, mut p)
+	}
 }
 
-pub fn (mut s Source) upsert(space u64, tuple []msgpack.Value, ops []msgpack.Value, cb Cb) {
-	mut p := s.pool_for_query()
-	p.queued << Queued{
-		kind: 'upsert'
-		space: space
-		tuple: tuple
-		ops: ops
-		cb: cb
+pub fn (mut d Driver) upsert(space u64, tuple []msgpack.Value, ops []msgpack.Value, ticket driver.Ticket) {
+	d.pool.queued << Queued{
+		kind:   'upsert'
+		space:  space
+		tuple:  tuple
+		ops:    ops
+		ticket: ticket
 	}
-	s.flush_now(mut p)
+	if !d.opts.batching {
+		mut io := d.io
+		mut p := d.pool
+		d.flush_now(mut io, mut p)
+	}
 }
 
-pub fn (mut s Source) delete(space u64, index u64, key []msgpack.Value, cb Cb) {
-	mut p := s.pool_for_query()
-	p.queued << Queued{
-		kind: 'delete'
-		space: space
-		index: index
-		key: key
-		cb: cb
+pub fn (mut d Driver) delete(space u64, index u64, key []msgpack.Value, ticket driver.Ticket) {
+	d.pool.queued << Queued{
+		kind:   'delete'
+		space:  space
+		index:  index
+		key:    key
+		ticket: ticket
 	}
-	s.flush_now(mut p)
+	if !d.opts.batching {
+		mut io := d.io
+		mut p := d.pool
+		d.flush_now(mut io, mut p)
+	}
 }
 
-pub fn (mut s Source) call(function string, args []msgpack.Value, cb Cb) {
-	mut p := s.pool_for_query()
-	p.queued << Queued{
-		kind: 'call'
+pub fn (mut d Driver) call(function string, args []msgpack.Value, ticket driver.Ticket) {
+	d.pool.queued << Queued{
+		kind:     'call'
 		function: function
-		tuple: args
-		cb: cb
+		tuple:    args
+		ticket:   ticket
 	}
-	s.flush_now(mut p)
+	if !d.opts.batching {
+		mut io := d.io
+		mut p := d.pool
+		d.flush_now(mut io, mut p)
+	}
 }
 
-pub fn (mut s Source) eval(expr string, args []msgpack.Value, cb Cb) {
-	mut p := s.pool_for_query()
-	p.queued << Queued{
-		kind: 'eval'
-		expr: expr
-		tuple: args
-		cb: cb
+pub fn (mut d Driver) eval(expr string, args []msgpack.Value, ticket driver.Ticket) {
+	d.pool.queued << Queued{
+		kind:   'eval'
+		expr:   expr
+		tuple:  args
+		ticket: ticket
 	}
-	s.flush_now(mut p)
+	if !d.opts.batching {
+		mut io := d.io
+		mut p := d.pool
+		d.flush_now(mut io, mut p)
+	}
 }
 
-pub fn (mut s Source) execute(sql_text string, binds []msgpack.Value, cb Cb) {
-	mut p := s.pool_for_query()
-	p.queued << Queued{
-		kind: 'execute'
+pub fn (mut d Driver) execute(sql_text string, binds []msgpack.Value, ticket driver.Ticket) {
+	d.pool.queued << Queued{
+		kind:     'execute'
 		sql_text: sql_text
-		binds: binds
-		cb: cb
+		binds:    binds
+		ticket:   ticket
 	}
-	s.flush_now(mut p)
+	if !d.opts.batching {
+		mut io := d.io
+		mut p := d.pool
+		d.flush_now(mut io, mut p)
+	}
 }
 
-pub fn (mut s Source) ping(cb Cb) {
-	mut p := s.pool_for_query()
-	p.queued << Queued{
-		kind: 'ping'
-		cb: cb
+pub fn (mut d Driver) ping(ticket driver.Ticket) {
+	d.pool.queued << Queued{
+		kind:   'ping'
+		ticket: ticket
 	}
-	s.flush_now(mut p)
+	if !d.opts.batching {
+		mut io := d.io
+		mut p := d.pool
+		d.flush_now(mut io, mut p)
+	}
+}
+
+pub fn driver_from(d driver.Driver) Driver {
+    return d as Driver
 }

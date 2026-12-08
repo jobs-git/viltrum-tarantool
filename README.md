@@ -43,7 +43,7 @@ mut db := tarantool.new(tarantool.Opts{
     password: 'vpass' // auth password
     pool_size: 1            // connections per Loop, 1 by default, all on the same Loop thread
     batching: false         // off by default, when true requests in the same tick flush together
-    batch_window_ns: 5_000_000 // how long to wait to batch when batching is on, 1ms
+    batch_window_ns: 50_000 // how long to wait to batch when batching is on, 50us
 })
 ```
 
